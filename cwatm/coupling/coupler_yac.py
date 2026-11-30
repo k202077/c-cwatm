@@ -26,7 +26,7 @@ import numpy as np
 import yac
 
 from cwatm.coupling.coupler_base import (
-    Coupler, CouplingError, Direction, Field)
+    Coupler, Direction, Field)
 from cwatm.coupling.grid import RegularGrid
 
 _RECEIVED = (yac.Action.COUPLING, yac.Action.GET_FOR_RESTART)
