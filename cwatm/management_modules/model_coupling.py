@@ -104,8 +104,7 @@ def create_coupling():
     if name is None:
         return None
     from cwatm.coupling import Coupling, CouplingConfig
-    if irrigation_mode() != "no_irri" and \
-            _setting("includeIrrigation", "False").lower() != "true":
+    if irrigation_mode() != "no_irri" and not checkOption("includeIrrigation"):
         raise CWATMError("Error: coupl_irri needs includeIrrigation = True")
     return Coupling(name, COMP_NAME, _setting("coupling_config"),
                     CouplingConfig(land=_land_config()))
