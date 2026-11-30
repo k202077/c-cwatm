@@ -22,7 +22,6 @@ import datetime
 # Add the relative path to sys.path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), './cwatm/management_modules/')))
 
-from pyoasis_cpl import pyoasis_cpl
 from coupling import MeteoForc2Var, parse_settings_file, read_modelrun_info, init_oasis_forcing
 from cwatm.management_modules.grid_tools import grid_tools
 

@@ -9,6 +9,7 @@
 # -------------------------------------------------------------------------
 
 from cwatm.management_modules.data_handling import *
+from cwatm.management_modules.model_coupling import is_coupled
 import scipy.ndimage
 from scipy.interpolate import RegularGridInterpolator
 
@@ -59,6 +60,19 @@ class readmeteo(object):
         # fit land surface forcing data to size and resolution of mask map
         #-------------------------------------------------------------------
 
+        nameldd = cbinding('Ldd')
+        cutmap[0], cutmap[1], cutmap[2], cutmap[3] = mapattrNetCDF(nameldd)
+        for i in range(4): cutmapFine[i] = cutmap[i]
+
+        if is_coupled():
+            # the forcing is received on the model grid by the coupling layer
+            # (cwatm.coupling); no forcing files are read
+            if not returnBool('use_GWrecharge'):
+                self.var.GWscale = loadmap('GWscale_factor')
+            print('Forcing data will be received from the coupled land surface model.')
+            self.initial_options()
+            return
+
         name = cbinding('RunoffMaps')
         nameall = glob.glob(os.path.normpath(name))
         if not nameall:
@@ -67,7 +81,6 @@ class readmeteo(object):
         namemeteo = nameall[0]
         latmeteo, lonmeteo, cell, invcellmeteo, rows, cols = readCoordNetCDF(namemeteo)
 
-        nameldd = cbinding('Ldd')
         latldd, lonldd, cell, invcellldd, rows, cols = readCoord(nameldd)
         maskmapAttr['reso_mask_meteo'] = round(invcellldd / invcellmeteo)
 
@@ -79,10 +92,7 @@ class readmeteo(object):
                 print(msg)
             self.var.meteomapsscale = False
 
-        cutmap[0], cutmap[1], cutmap[2], cutmap[3] = mapattrNetCDF(nameldd)
-        for i in range(4): cutmapFine[i] = cutmap[i]
 
-        
         self.var.meteodown = False
         self.var.buffer = False
 
@@ -92,36 +102,33 @@ class readmeteo(object):
 
         # -------------------------------------------------------------------
 
-        if binding['coupl_flag']=='no_coupl':
-            # read all forcing data at once
-            self.var.QMaps = 'RunoffMaps' 
-            self.var.SMMaps = 'SMMaps'
-            if returnBool('use_GWrecharge'):
-                self.var.GWMaps = 'GWMaps'
-            if binding['OWE_meth']=='OWE':  
-                self.var.OWEMaps = 'OWEMaps'
-            if binding['OWE_meth']=='T':  
-                self.var.OWEMaps = 'TMaps'
-            if binding['OWE_meth']=='Rnet':  
-                self.var.OWEnMaps = 'RnMaps'
+        # read all forcing data at once
+        self.var.QMaps = 'RunoffMaps' 
+        self.var.SMMaps = 'SMMaps'
+        if returnBool('use_GWrecharge'):
+            self.var.GWMaps = 'GWMaps'
+        if binding['OWE_meth']=='OWE':  
+            self.var.OWEMaps = 'OWEMaps'
+        if binding['OWE_meth']=='T':  
+            self.var.OWEMaps = 'TMaps'
+        if binding['OWE_meth']=='Rnet':  
+            self.var.OWEnMaps = 'RnMaps'
+        
+        # Read landsurface maps
+        if returnBool('use_GWrecharge'):
+            meteomaps = [self.var.QMaps, self.var.GWMaps, self.var.SMMaps, self.var.OWEMaps]
+        else:
+            meteomaps = [self.var.QMaps, self.var.SMMaps, self.var.OWEMaps]
             
-            # Read landsurface maps
-            if returnBool('use_GWrecharge'):
-                meteomaps = [self.var.QMaps, self.var.GWMaps, self.var.SMMaps, self.var.OWEMaps]
-            else:
-                meteomaps = [self.var.QMaps, self.var.SMMaps, self.var.OWEMaps]
-                
-            multinetdf(meteomaps)
-            
-        elif binding['coupl_flag']=='oasis_coupl':  
-            # check if oasis has been initialized
-            # oasisvar_id should contain at least the 4 forcing variables
-            if len(self.var.oasisvar_id) < 4:
-                # TODO: raise error
-                print('Not all 4 required forcing variables are exchanged via OASIS.')
-            else:
-                print('Forcing data will be received using OASIS.')
+        multinetdf(meteomaps)
+        
 
+        self.initial_options()
+
+    def initial_options(self):
+        """
+        Options independent of where the forcing comes from
+        """
         # use radiation term in snow melt
         self.var.snowmelt_radiation = False
         self.var.only_radiation = False
@@ -159,41 +166,45 @@ class readmeteo(object):
             return
 
 
-        if binding['coupl_flag']=='no_coupl':
-            # extract forcing data from Maps (read in initial)
-            # read runoff
-            self.var.runoff, MaskMapBoundary = readmeteodata(self.var.QMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
-            self.var.runoff = np.maximum(0., self.var.runoff * self.var.conv_runoff)
-            
-            # read rootzone soil moisture
-            self.var.rootzoneSM, MaskMapBoundary = readmeteodata(self.var.SMMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
-            self.var.rootzoneSM = np.maximum(0., self.var.rootzoneSM * self.var.conv_soilw)
+        if is_coupled():
+            # the forcing of the day is received in cwatm_dynamic via the
+            # coupling layer (model_coupling.receive_forcing)
+            return
 
-            if returnBool('use_GWrecharge'):
-                # read ground water recharge
-                self.var.sum_gwRecharge, MaskMapBoundary = readmeteodata(self.var.GWMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
-                self.var.sum_gwRecharge = np.maximum(0., self.var.sum_gwRecharge * self.var.conv_groundw)
-            else:
-                self.var.GWscale = loadmap('GWscale_factor')
-                self.var.sum_gwRecharge = self.var.runoff*self.var.GWscale
+        # extract forcing data from Maps (read in initial)
+        # read runoff
+        self.var.runoff, MaskMapBoundary = readmeteodata(self.var.QMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
+        self.var.runoff = np.maximum(0., self.var.runoff * self.var.conv_runoff)
+        
+        # read rootzone soil moisture
+        self.var.rootzoneSM, MaskMapBoundary = readmeteodata(self.var.SMMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
+        self.var.rootzoneSM = np.maximum(0., self.var.rootzoneSM * self.var.conv_soilw)
 
-            if binding['OWE_meth']=='OWE':
-                # read open water evaporation
-                self.var.EWRef, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
-                self.var.EWRef = self.var.EWRef * self.var.conv_evap
+        if returnBool('use_GWrecharge'):
+            # read ground water recharge
+            self.var.sum_gwRecharge, MaskMapBoundary = readmeteodata(self.var.GWMaps, dateVar['currDate'], addZeros=True, mapsscale = self.var.meteomapsscale, buffering= self.var.buffer)
+            self.var.sum_gwRecharge = np.maximum(0., self.var.sum_gwRecharge * self.var.conv_groundw)
+        else:
+            self.var.GWscale = loadmap('GWscale_factor')
+            self.var.sum_gwRecharge = self.var.runoff*self.var.GWscale
 
-            if binding['OWE_meth']=='T':
-                # read temperature
-                self.var.Toffset = loadmap('Temp_offset')
-                self.var.Tin, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
-                self.var.EWRef = 13.97 * 0.0495 * np.exp(0.062 * (self.var.Tin+self.var.Toffset) )/1000 # in m/day 
-                # based on Hamon (1963) and pyet Python package
+        if binding['OWE_meth']=='OWE':
+            # read open water evaporation
+            self.var.EWRef, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
+            self.var.EWRef = self.var.EWRef * self.var.conv_evap
 
-            if binding['OWE_meth']=='Rnet':
-                # read net radiation
-                self.var.Rnetfact = loadmap('Rnet_conversion')
-                self.var.Rnet, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
-                self.var.EWRef = ((0.8 * self.var.Rnet*self.var.Rnetfact)/28.94)/1000 # based on Milly and Dunne, 2016
+        if binding['OWE_meth']=='T':
+            # read temperature
+            self.var.Toffset = loadmap('Temp_offset')
+            self.var.Tin, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
+            self.var.EWRef = 13.97 * 0.0495 * np.exp(0.062 * (self.var.Tin+self.var.Toffset) )/1000 # in m/day 
+            # based on Hamon (1963) and pyet Python package
+
+        if binding['OWE_meth']=='Rnet':
+            # read net radiation
+            self.var.Rnetfact = loadmap('Rnet_conversion')
+            self.var.Rnet, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
+            self.var.EWRef = ((0.8 * self.var.Rnet*self.var.Rnetfact)/28.94)/1000 # based on Milly and Dunne, 2016
 
         
 

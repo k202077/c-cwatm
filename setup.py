@@ -18,6 +18,7 @@ setup(
       author_email=__email__,
       packages=[
             'cwatm',
+            'cwatm.coupling',
             'cwatm.hydrological_modules',
             'cwatm.hydrological_modules.routing_reservoirs',
             'cwatm.hydrological_modules.water_demand',

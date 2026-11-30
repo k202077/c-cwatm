@@ -10,6 +10,7 @@
 
 from cwatm.management_modules.data_handling import *
 from cwatm.management_modules.messages import *
+from cwatm.management_modules.model_coupling import receive_forcing, send_irrigation
 
 import time
 
@@ -53,10 +54,10 @@ class CWATModel_dyn(DynamicModel):
         self.readmeteo_module.dynamic()
         timemeasure("Read meteo")  # 1. timing after read input maps
 
-        # as: dynamic oasis coupling    
-        # TODO: at which position?    
-        if binding['coupl_flag']=='oasis_coupl':
-            self.pyoasis_cpl_module.dynamic()  
+        # ***** Receive forcing from the coupled land surface model ****
+        if self.coupling_partners is not None:
+            receive_forcing(self)
+            timemeasure("Coupling receive")
 
         if Flags['calib']:
             self.output_module.dynamic()
@@ -77,6 +78,10 @@ class CWATModel_dyn(DynamicModel):
 
         # ***** Water demand ****************
         self.waterdemand_module.dynamic()
+
+        # ***** Send irrigation water to the coupled land surface model ****
+        if self.coupling_partners is not None:
+            send_irrigation(self)
 
         # ***** Groundwater ****************
         self.groundwater_module.dynamic()

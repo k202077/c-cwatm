@@ -41,6 +41,7 @@ import glob
 import sys
 import time
 import datetime
+import contextlib
 
 import numpy
 import pandas
@@ -53,6 +54,7 @@ from osgeo import osr
 from cwatm.management_modules.configuration import globalFlags, settingsfile, versioning, platform1, parse_configuration, read_metanetcdf, dateVar, CWATMRunInfo, outputDir, timeMesSum, timeMesString, globalclear, calibclear
 from cwatm.management_modules.data_handling import Flags, cbinding
 from cwatm.management_modules.timestep import checkifDate
+from cwatm.management_modules.model_coupling import is_coupled
 from cwatm.management_modules.dynamicModel import ModelFrame
 from cwatm.cwatm_model import CWATModel
 from cwatm.management_modules.globals import *
@@ -123,7 +125,8 @@ def CWATMexe(settings):
     # os.chdir(outputDir[0])
     # this prevent from using relative path in settings!
 
-    checkifDate('StepStart', 'StepEnd', 'SpinUp', cbinding('RunoffMaps'))
+    checkifDate('StepStart', 'StepEnd', 'SpinUp',
+                None if is_coupled() else cbinding('RunoffMaps'))
     # checks if end date is later than start date and puts both in modelSteps
     if Flags['check']:
         dateVar["intEnd"] = dateVar["intStart"]
@@ -142,7 +145,10 @@ def CWATMexe(settings):
     if Flags['loud']:
         print("%-6s %10s %11s\n" % ("Step", "Date", "Discharge"), end=' ')
 
-    stCWATM.run()
+    # a coupled run shuts its coupling down at the end, or aborts the coupled
+    # system if the time loop raises
+    with CWATM.coupling if CWATM.coupling is not None else contextlib.nullcontext():
+        stCWATM.run()
 
     # cProfile.run('stLisflood.run()')
     # python -m cProfile -o  l1.pstats cwatm.py settings1.ini

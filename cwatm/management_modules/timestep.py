@@ -279,24 +279,31 @@ def checkifDate(start,end,spinup,name):
     :param start: start date
     :param end: end date
     :param spinup: date till no output is generated = warming up time
+    :param name: forcing file to take calendar and time units from, None for
+                 a coupled run without forcing files (standard calendar)
     :return: a list of date variable in: dateVar
     """
 
     #begin = Calendar(ctbinding('CalendarDayStart'))
-    try:
-        name = glob.glob(os.path.normpath(name))[0]
-    except:
-        msg = "Error 215: Cannot find Runoff maps\n"
-        raise CWATMFileError(name,msg, sname='RunoffMaps')
-
-    nf1 = Dataset(name, 'r')
-    try:
-        dateVar['calendar'] = nf1.variables['time'].calendar
-        dateVar['unit'] = nf1.variables['time'].units
-    except:
+    if name is None:
+        # no forcing files (coupled run): the calendar of the coupled system
         dateVar['calendar'] = 'standard'
         dateVar['unit'] = "days since 1901-01-01T00:00:00Z"
-    nf1.close()
+    else:
+        try:
+            name = glob.glob(os.path.normpath(name))[0]
+        except:
+            msg = "Error 215: Cannot find Runoff maps\n"
+            raise CWATMFileError(name,msg, sname='RunoffMaps')
+
+        nf1 = Dataset(name, 'r')
+        try:
+            dateVar['calendar'] = nf1.variables['time'].calendar
+            dateVar['unit'] = nf1.variables['time'].units
+        except:
+            dateVar['calendar'] = 'standard'
+            dateVar['unit'] = "days since 1901-01-01T00:00:00Z"
+        nf1.close()
 
     unitconv1 = ["DAYS","HOUR","MINU","SECO"]
     unitconv2 = [1,24,1440,86400]

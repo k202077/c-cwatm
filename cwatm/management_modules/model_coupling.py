@@ -1,0 +1,165 @@
+# -------------------------------------------------------------------------
+# Name:        model coupling
+# Purpose:     Translates C-CWatM's settings and state into the terms of
+#              its coupling layer (cwatm.coupling)
+#
+# Created:     2026
+# -------------------------------------------------------------------------
+"""C-CWatM's side of its coupling layer.
+
+The settings file selects the coupling in section [COUPLING]:
+
+* ``coupl_flag``: ``no_coupl`` (forcing read from files), ``yac_coupl`` or
+  ``oasis_coupl``
+* ``coupling_config``: the run-time coupling configuration (YAC: YAML file;
+  OASIS: ``namcouple`` in the working directory, key optional)
+* ``coupl_irri``: ``no_irri`` (default), ``send_irri`` (send
+  ``act_totalIrrConsumption``, grid-cell mean) or ``send_irri_frac`` (send the
+  consumption per irrigated area, ``act_irrConsumption[2] + [3]``)
+
+Unit conversion of the received forcing uses the factors of section [METEO]
+(``runoff_conversion``, ``groundwater_conversion``, ``evaporation_conversion``,
+``soilwater_conversion``).
+
+This module is the only place of the model that knows the coupling layer's
+classes; the hydrological modules see plain arrays.
+"""
+
+from __future__ import annotations
+
+import datetime
+
+from cwatm.management_modules.data_handling import (
+    apply_bias_correction, checkOption)
+from cwatm.management_modules.globals import (
+    binding, dateVar, maskinfo, maskmapAttr)
+from cwatm.management_modules.messages import CWATMError
+
+COMP_NAME = "ccwatm"
+
+_COUPLER_OF_FLAG = {"no_coupl": None, "yac_coupl": "yac",
+                    "oasis_coupl": "oasis"}
+_IRRIGATION_MODES = ("no_irri", "send_irri", "send_irri_frac")
+
+
+def _setting(key: str, default: str | None = None) -> str | None:
+    value = binding.get(key, default)
+    return value.strip() if isinstance(value, str) else value
+
+
+def coupler_name() -> str | None:
+    """The coupling library the settings select, None for no coupling."""
+    flag = _setting("coupl_flag", "no_coupl")
+    if flag not in _COUPLER_OF_FLAG:
+        raise CWATMError(
+            f"Error: coupl_flag = {flag} is unknown; use one of "
+            f"{', '.join(_COUPLER_OF_FLAG)}")
+    return _COUPLER_OF_FLAG[flag]
+
+
+def is_coupled() -> bool:
+    """Whether the forcing is received through a coupling library."""
+    return coupler_name() is not None
+
+
+def irrigation_mode() -> str:
+    mode = _setting("coupl_irri", "no_irri")
+    if mode not in _IRRIGATION_MODES:
+        raise CWATMError(
+            f"Error: coupl_irri = {mode} is unknown; use one of "
+            f"{', '.join(_IRRIGATION_MODES)}")
+    return mode
+
+
+def _land_config():
+    from cwatm.coupling import LandConfig
+
+    def factor(key):
+        try:
+            return float(_setting(key))
+        except (TypeError, ValueError):
+            raise CWATMError(f"Error: [METEO] {key} must be a number "
+                             "when the forcing is coupled")
+
+    use_gw = _setting("use_GWrecharge", "True").lower() == "true"
+    if _setting("OWE_meth", "OWE") != "OWE":
+        raise CWATMError("Error: with coupling, open water evaporation is "
+                         "received (OWE_meth = OWE)")
+    return LandConfig(
+        with_gw_recharge=use_gw,
+        send_irrigation=irrigation_mode() != "no_irri",
+        conv_runoff=factor("runoff_conversion"),
+        conv_gw_recharge=factor("groundwater_conversion") if use_gw else 1.0,
+        conv_ewref=factor("evaporation_conversion"),
+        conv_rootzone_sm=factor("soilwater_conversion"))
+
+
+def create_coupling():
+    """Bring the coupling up and register the component, or None.
+
+    Called as early as possible during the model's initialisation: the
+    coupled partner waits for it.
+    """
+    name = coupler_name()
+    if name is None:
+        return None
+    from cwatm.coupling import Coupling, CouplingConfig
+    if irrigation_mode() != "no_irri" and \
+            _setting("includeIrrigation", "False").lower() != "true":
+        raise CWATMError("Error: coupl_irri needs includeIrrigation = True")
+    return Coupling(name, COMP_NAME, _setting("coupling_config"),
+                    CouplingConfig(land=_land_config()))
+
+
+def run_period() -> tuple[datetime.datetime, datetime.datetime]:
+    """Start of the first and end of the last model day."""
+    first = dateVar["dateBegin"] + datetime.timedelta(
+        days=dateVar["intStart"] - 1)
+    end = dateVar["dateBegin"] + datetime.timedelta(days=dateVar["intEnd"])
+    return first, end
+
+
+def setup_coupling(coupling):
+    """Describe grid and run period and end the definition phase.
+
+    Needs the mask (after `loadsetclone`). Returns the partners.
+    """
+    from cwatm.coupling import RegularGrid
+    grid = RegularGrid.from_mask_attributes(
+        maskmapAttr["x"], maskmapAttr["y"], maskmapAttr["cell"],
+        maskmapAttr["col"], maskmapAttr["row"], maskinfo["mask"])
+    start, end = run_period()
+    return coupling.setup(grid, start, end, datetime.timedelta(days=1))
+
+
+def receive_forcing(model) -> None:
+    """Receive the forcing of the current day into the model variables."""
+    var = model.var
+    forcing = model.coupling_partners.land.receive(dateVar["currDate"])
+    var.runoff = forcing.runoff
+    var.EWRef = forcing.ewref
+    var.rootzoneSM = forcing.rootzone_sm
+    if forcing.gw_recharge is not None:
+        var.sum_gwRecharge = forcing.gw_recharge
+    else:
+        var.sum_gwRecharge = var.runoff * var.GWscale
+    # as for forcing read from files (readmeteo.dynamic)
+    if checkOption("bias_correct_runoff"):
+        var.runoff = apply_bias_correction(
+            var.runoff, var.quantile_bounds, var.correction_factors)
+
+
+def send_irrigation(model) -> None:
+    """Send the irrigation water consumed on the current day, if configured.
+
+    After the water demand module has run.
+    """
+    land = model.coupling_partners.land
+    if not land.sends_irrigation:
+        return
+    var = model.var
+    if irrigation_mode() == "send_irri":
+        consumption = var.act_totalIrrConsumption
+    else:
+        consumption = var.act_irrConsumption[2] + var.act_irrConsumption[3]
+    land.send_irrigation(consumption)

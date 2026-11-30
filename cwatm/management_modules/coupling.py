@@ -18,7 +18,6 @@ import pyoasis
 from pyoasis import OASIS
 import numpy as np
 
-from cwatm.management_modules.pyoasis_cpl import pyoasis_cpl
 from cwatm.management_modules.messages import *
 
 class MeteoForc2Var:
@@ -325,15 +324,15 @@ def init_oasis_forcing(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,gr
     comp = pyoasis.Component("forcing_component")
     
     # get localcomm and define partition
-    partition, w_unit = pyoasis_cpl.oasis_specify_partition(comp,nlon=nlon_forcing,nlat=nlat_forcing)
+    partition, w_unit = oasis_specify_partition(comp,nlon=nlon_forcing,nlat=nlat_forcing)
    
     # grid definition 
     print(f' grid_lon maximum and minimum', '%.5f' % np.max(lon_2d), '%.5f' % np.min(lon_2d), file=w_unit)
     print(f' grid_lat maximum and minimum', '%.5f' % np.max(lat_2d), '%.5f' % np.min(lat_2d), file=w_unit)
     w_unit.flush()
     # write OASIS grid information
-    #pyoasis_cpl.oasis_define_grid(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,partition,'forcing_grid')
-    pyoasis_cpl.oasis_define_grid(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,partition,'forcing_grid',grid_clon,grid_clat)
+    #oasis_define_grid(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,partition,'forcing_grid')
+    oasis_define_grid(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,partition,'forcing_grid',grid_clon,grid_clat)
     
     # --- DECLARATION OF THE COUPLING FIELDS ---
     numcouple = 4 # number of coupling fields
@@ -353,3 +352,102 @@ def init_oasis_forcing(nlon_forcing,nlat_forcing,lon_2d,lat_2d,landmask_input,gr
     comp.enddef()
 
     return comp,w_unit,var_id
+
+
+# ------- OASIS3-MCT helpers of the offline forcing component -------
+# (moved from the former pyoasis_cpl module; C-CWatM itself now couples
+# through cwatm.coupling)
+
+def oasis_specify_partition(oasis_component,nlon,nlat):
+    """
+    Defines the local partitioning for an OASIS component and sets up process-specific logging.
+
+    This function assumes a serial partitioning scheme (no parallel decomposition is applied).
+    It creates a separate log file for each process, named `<component_name>.out_<rank>`.
+
+    Parameters
+    ----------
+    oasis_component : An instance of an OASIS component, expected to have attributes `localcomm` (MPI communicator)
+            and `name` (component name).
+    nlon (int) : Number of longitudinal grid points.
+    nlat (int) : Number of latitudinal grid points.
+
+    Returns
+    -------
+    partition : A serial partition object defining the local grid partitioning for the component.
+    w_unit (file object) : A writable file object for logging output specific to the current process.
+
+    Called in
+    ---------
+     - (formerly also the OASIS component of C-CWatM itself)
+     - run_oasis_dummy.py -> initialize OASIS component for reading of forcing 
+
+    as/copilot
+    """
+    # get local communicator
+    local_communicator = oasis_component.localcomm
+    # get rank in local communicator
+    lcomm_rank = local_communicator.rank
+    lcomm_size = local_communicator.size
+
+    # --- open logging file ---
+    # unit for output messages : one file for each process
+    w_unit_number = 100 + lcomm_rank
+    component_outfile = oasis_component.name + '.out_'+str(w_unit_number)
+    w_unit = open(component_outfile, 'w')
+    print(' -----------------------------------------------------------', file=w_unit)
+    print(f' I am {oasis_component.name} process with rank : {lcomm_rank}', file=w_unit)
+    print(f' in my local communicator gathering {lcomm_size} processes', file=w_unit)
+    print(' ----------------------------------------------------------', file=w_unit)
+    print(' Local partition definition', file=w_unit)
+    w_unit.flush()
+
+    # --- create partition ---
+    # use serial partitioning for C-CWatM (and box for REMO)
+    partition = pyoasis.SerialPartition(nlon*nlat)
+    
+    return partition, w_unit
+
+def oasis_define_grid(nlon,nlat,grid_lon,grid_lat,landmask,partition,grid_name,
+                      grid_clon=None,grid_clat=None,grid_area=None):	
+    """
+    Define and configure a grid for OASIS coupling.
+
+    This function initializes a 'pyoasis.Grid' object with the provided grid dimensions,
+    coordinates, land-sea mask, and optional corner and area data. It writes the grid
+    definition to file for use in OASIS coupling.
+
+    Parameters
+    ----------
+    nlon (int) : Number of grid points in the longitudinal direction.
+    nlat (int) : Number of grid points in the latitudinal direction.
+    grid_lon (ndarray) : 2D array of longitudes at the center of each grid cell.
+    grid_lat (ndarray) : 2D array of latitudes at the center of each grid cell.
+    landmask (ndarray) : 2D array indicating land (0) and sea (1) points.
+    partition : A pyoasis partition object defining the local grid partitioning for the component.
+    grid_name (str) : Name of the grid. Must match the name used in the 'namcouple' file.
+    Optional:
+    grid_clon (ndarray) : 3D array of longitudes at the corners of each grid cell.
+    grid_clat (ndarray) : 3D array of latitudes at the corners of each grid cell.
+    grid_area (ndarray) : 2D array of grid cell areas.
+
+    Called in
+    ---------
+         - run_oasis_dummy.py -> write forcing grid information for OASIS 
+
+    as/copilot
+    """
+    # define grid name and center coordinates 
+    grid = pyoasis.Grid(grid_name, nlon, nlat, grid_lon, grid_lat, partition)
+    # define land-sea mask
+    grid.set_mask(landmask)
+  
+    # different grid specifications are requied depending on the remapping method 
+    # set grid cell corners if given
+    if grid_clon is not None and grid_clat is not None:
+        grid.set_corners(grid_clon, grid_clat)
+    # set grid cell areas if given
+    if grid_area is not None:
+        grid.set_area(grid_area)
+	
+    grid.write()

@@ -23,6 +23,7 @@ from cwatm.hydrological_modules.lakes_reservoirs import lakes_reservoirs
 
 from cwatm.management_modules.output import *
 from cwatm.management_modules.data_handling import *
+from cwatm.management_modules.model_coupling import create_coupling, setup_coupling
 import os, glob
 
 
@@ -81,6 +82,21 @@ class CWATModel_ini(DynamicModel):
         self.var = Variables()
         self.conf = Config()
 
+        # coupling (cwatm.coupling): brought up first, a coupled partner waits
+        # for it. Any error after this point must abort the whole coupled run.
+        self.coupling = create_coupling()
+        self.coupling_partners = None
+        try:
+            self._initial_modules()
+        except BaseException as error:
+            if self.coupling is None:
+                raise
+            self.coupling.abort(error)
+
+    def _initial_modules(self):
+        """
+        Initialisation of the hydrological modules
+        """
         # ----------------------------------------
         # include output of tss and maps
         self.output_module = outputTssMap(self)
@@ -98,28 +114,22 @@ class CWATModel_ini(DynamicModel):
         self.routing_kinematic_module = routing_kinematic(self)
         self.lakes_reservoirs_module = lakes_reservoirs(self)
 
-        # as: OASIS3-MCT coupler
-        if binding['coupl_flag']=='oasis_coupl':
-            from cwatm.management_modules.pyoasis_cpl import pyoasis_cpl
-            self.pyoasis_cpl_module = pyoasis_cpl(self)
-
         # ----------------------------------------
         # reading of the metainformation of variables to put into output netcdfs
-        metaNetCDF()
+        metaNetCDF(cbinding('Ldd') if self.coupling is not None else None)
 
         ## MakMap: the maskmap is flexible e.g. col,row,x1,y1  or x1,x2,y1,y2
         # set the maskmap
         self.MaskMap = loadsetclone(self, 'MaskMap')
-        
+
+        # coupling: describe grid and run period, end the definition phase
+        if self.coupling is not None:
+            self.coupling_partners = setup_coupling(self.coupling)
+    
         # run intial misc to get all global variables
         self.misc_module.initial()
         self.init_module.initial()
 
-        # as: initialize oasis coupling        
-        # initialize oasis first, then check in readmeteo
-        if binding['coupl_flag']=='oasis_coupl': 
-            self.pyoasis_cpl_module.initial()
-        
         self.readmeteo_module.initial()
         self.inflow_module.initial()
         self.groundwater_module.initial()

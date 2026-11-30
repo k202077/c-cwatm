@@ -477,13 +477,17 @@ def getmeta(key,varname,alternative):
     return ret
 
 
-def metaNetCDF():
+def metaNetCDF(name=None):
     """
     get the map metadata from runoff netcdf maps
+
+    :param name: netcdf file(s) to take the metadata from; default: RunoffMaps
+                 (a coupled run reads no runoff maps and passes another map)
     """
 
-    try:
+    if name is None:
         name = cbinding('RunoffMaps') #Peter Greve test
+    try:
         name1 = glob.glob(os.path.normpath(name))[0]
         nf1 = Dataset(name1, 'r')
         for var in nf1.variables:
@@ -491,7 +495,7 @@ def metaNetCDF():
         nf1.close()
     except:
         msg = "Error 204: Trying to get metadata from netcdf\n"
-        raise CWATMFileError(cbinding('RunoffMaps'),msg) # Peter Greve test
+        raise CWATMFileError(name,msg) # Peter Greve test
 
 
 def readCoord(name):
