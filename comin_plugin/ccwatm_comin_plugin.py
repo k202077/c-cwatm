@@ -256,9 +256,11 @@ def exchange():
         with np.errstate(divide="ignore", invalid="ignore"):
             per_land = np.where(State.land, cell_mean / land_fraction, 0.0)
         State.irrigation_rate = per_land * WATER_DENSITY / SECONDS_PER_DAY
-        log(f"{comin.current_get_datetime()}: irrigation received, "
-            f"max {per_land.max() * 1000.0:.3f} mm/day per land area "
-            "(rank 0)")
+        if per_land.max() > 0.0:
+            print(f"[ccwatm_comin_plugin] {comin.current_get_datetime()}: "
+                  f"irrigation on {np.count_nonzero(per_land)} cells of rank "
+                  f"{RANK}, max {per_land.max() * 1000.0:.3f} mm/day per land "
+                  "area", flush=True)
 
 
 @comin.EP_ATM_MICROPHYSICS_AFTER
