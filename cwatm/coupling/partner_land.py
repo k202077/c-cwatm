@@ -153,9 +153,9 @@ class LandSurface(Partner):
     def receive(self, when: datetime) -> LandForcing:
         """The forcing of the model day ending at `when`.
 
-        C-CWatM exchanges after the partner has completed the day
-        (compute-then-exchange, lag 1 in a YAC configuration), so an exchange
-        is labelled with the end of the day it belongs to. Raises
+        C-CWatM receives the forcing of a day after the partner has completed
+        that day and before computing it; the exchange is labelled with the
+        end of the day it belongs to (lag 1 in a YAC configuration). Raises
         `CouplingError` if the coupled system labels the exchange with
         another time: then the lag or coupling period in the coupling
         configuration disagrees with the daily time step.

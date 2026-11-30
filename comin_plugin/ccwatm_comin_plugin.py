@@ -38,11 +38,11 @@ land part of the cell: added to ``prlr`` after the microphysics (where JSBACH
 takes its rain from) and removed again after the physics, so that ``prlr``
 keeps its meaning outside the physics.
 
-Exchange pattern: compute-then-exchange (lag 1 on both sides in the YAML
-configuration); at the end of every step the fields are put, then the
-irrigation is received. At the end of day d ICON therefore puts the mean
-forcing of day d, C-CWatM computes day d and returns its irrigation, which
-ICON applies on day d+1.
+Exchange pattern: ICON computes, then exchanges; at the end of every step
+the fields are put, then the irrigation is received. At the end of day d ICON
+therefore puts the mean forcing of day d; C-CWatM receives it, computes day d
+and returns its irrigation, which ICON applies on day d+1. Lag 1 on both sides
+in the YAML configuration: exchanges are labelled with the end of the day.
 
 ICON must run with YAC initialised and its coupling entry points active,
 e.g. ``coupling_mode_nml: coupled_to_output = .TRUE.``, and be linked so that
