@@ -3,6 +3,12 @@
 # Purpose:     Classes and functions used for reading forcing data, 
 #              used for offline-coupling with OASIS3-MCT
 #
+#              Only used by the offline OASIS forcing component
+#              run_oasis_forcing_REMO.py (imported as "coupling" via sys.path).
+#              Not used by the model itself and unrelated to the coupling
+#              layer in cwatm/coupling/ (see coupler_oasis.py for the model's
+#              OASIS interface).
+#
 # Author:      Amelie Schmitt
 #
 # Created:     09/10/2024
