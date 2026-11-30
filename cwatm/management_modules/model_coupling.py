@@ -135,7 +135,9 @@ def setup_coupling(coupling):
 def receive_forcing(model) -> None:
     """Receive the forcing of the current day into the model variables."""
     var = model.var
-    forcing = model.coupling_partners.land.receive(dateVar["currDate"])
+    # exchanges are labelled with the end of the model day (see LandSurface)
+    end_of_day = dateVar["currDate"] + datetime.timedelta(days=1)
+    forcing = model.coupling_partners.land.receive(end_of_day)
     var.runoff = forcing.runoff
     var.EWRef = forcing.ewref
     var.rootzoneSM = forcing.rootzone_sm

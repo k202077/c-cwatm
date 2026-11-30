@@ -134,10 +134,13 @@ class LandSurface(Partner):
         return self._irrigation is not None
 
     def receive(self, when: datetime) -> LandForcing:
-        """The forcing of the model day starting at `when`.
+        """The forcing of the model day ending at `when`.
 
-        Raises `CouplingError` if the coupled system labels the exchange with
-        another day: then the lag or coupling period in the coupling
+        C-CWatM exchanges after the partner has completed the day
+        (compute-then-exchange, lag 1 in a YAC configuration), so an exchange
+        is labelled with the end of the day it belongs to. Raises
+        `CouplingError` if the coupled system labels the exchange with
+        another time: then the lag or coupling period in the coupling
         configuration disagrees with the daily time step.
         """
         coupler = self.coupler

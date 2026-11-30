@@ -139,7 +139,10 @@ class CouplerOasis(Coupler):
         return field.direction is Direction.TARGET
 
     def field_datetime(self, field: Field) -> datetime:
-        return self._start + field.num_exchanges * field.timestep
+        # Exchanges are labelled with the end of the interval they belong to
+        # (as YAC with lag 1); OASIS itself is given the seconds of its start
+        # (see `_seconds`), as the former interface did.
+        return self._start + (field.num_exchanges + 1) * field.timestep
 
     def _seconds(self, field: _OasisField) -> int:
         return int((field.num_exchanges * field.timestep).total_seconds())
