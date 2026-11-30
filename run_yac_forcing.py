@@ -123,13 +123,11 @@ def main(argv=None):
     points = grid.def_points(yac.Location.CELL, np.radians(lon),
                              np.radians(lat))
 
-    fields = {}
-    for field, inp in inputs.items():
-        valid = np.isfinite(inp.day(args.start))
-        mask = grid.def_mask(yac.Location.CELL, valid.astype(np.int32),
-                             name=f"valid_{field}")
-        fields[field] = yac.Field.create(
-            field, comp, points, 1, "86400", yac.TimeUnit.SECOND, masks=mask)
+    # Missing values are sent as 0 on unmasked cells, as C-CWatM treats them
+    # when reading the same files itself (readmeteodata(..., addZeros=True)).
+    fields = {field: yac.Field.create(field, comp, points, 1, "86400",
+                                      yac.TimeUnit.SECOND)
+              for field in inputs}
     irrigation = None
     if args.irrigation_out:
         irrigation = yac.Field.create(
