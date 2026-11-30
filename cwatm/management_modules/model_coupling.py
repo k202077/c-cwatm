@@ -19,7 +19,10 @@ The settings file selects the coupling in section [COUPLING]:
 
 Unit conversion of the received forcing uses the factors of section [METEO]
 (``runoff_conversion``, ``groundwater_conversion``, ``evaporation_conversion``,
-``soilwater_conversion``).
+``soilwater_conversion``). With ``OWE_meth = OWE`` open-water evaporation is
+received; with ``OWE_meth = T`` the air temperature is received (plus
+``Temp_offset`` to degree Celsius) and evaporation follows from Hamon, as for
+file input.
 
 This module is the only place of the model that knows the coupling layer's
 classes; the hydrological modules see plain arrays.
@@ -82,15 +85,19 @@ def _land_config():
                              "when the forcing is coupled")
 
     use_gw = _setting("use_GWrecharge", "True").lower() == "true"
-    if _setting("OWE_meth", "OWE") != "OWE":
-        raise CWATMError("Error: with coupling, open water evaporation is "
-                         "received (OWE_meth = OWE)")
+    owe_meth = _setting("OWE_meth", "OWE")
+    if owe_meth not in ("OWE", "T"):
+        raise CWATMError("Error: with coupling, OWE_meth must be OWE (open water "
+                         "evaporation received) or T (air temperature received, "
+                         "evaporation from Hamon)")
     return LandConfig(
         with_gw_recharge=use_gw,
         send_irrigation=irrigation_mode() != "no_irri",
+        open_water="evaporation" if owe_meth == "OWE" else "temperature",
+        temperature_offset=factor("Temp_offset") if owe_meth == "T" else 0.0,
         conv_runoff=factor("runoff_conversion"),
         conv_gw_recharge=factor("groundwater_conversion") if use_gw else 1.0,
-        conv_ewref=factor("evaporation_conversion"),
+        conv_ewref=factor("evaporation_conversion") if owe_meth == "OWE" else 1.0,
         conv_rootzone_sm=factor("soilwater_conversion"))
 
 
@@ -138,7 +145,12 @@ def receive_forcing(model) -> None:
     end_of_day = dateVar["currDate"] + datetime.timedelta(days=1)
     forcing = model.coupling_partners.land.receive(end_of_day)
     var.runoff = forcing.runoff
-    var.EWRef = forcing.ewref
+    if forcing.ewref is not None:
+        var.EWRef = forcing.ewref
+    else:
+        # same open-water evaporation as for temperature read from files
+        from cwatm.hydrological_modules.readmeteo import ewref_from_temperature
+        var.EWRef = ewref_from_temperature(forcing.air_temperature)
     var.rootzoneSM = forcing.rootzone_sm
     if forcing.gw_recharge is not None:
         var.sum_gwRecharge = forcing.gw_recharge

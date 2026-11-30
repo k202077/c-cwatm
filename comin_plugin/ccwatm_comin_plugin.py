@@ -23,7 +23,13 @@ groundwater_recharge       hydro_drainage_box (drainage from the soil column)
 open_water_evaporation     -hydro_evapopot_box (potential evaporation, upward
                            positive)
 rootzone_soil_moisture     hydro_wtr_rootzone_rel_box (relative saturation, 1)
+air_temperature            tas (2 m air temperature, K)
 =========================  ==================================================
+
+Which of them are used is the YAML configuration's choice. In the sprint setup
+C-CWatM derives open-water evaporation from air_temperature (Hamon), because
+JSBACH's potential evaporation is far above open-water evaporation over dry
+land (about 25 mm/day over the Indus in January).
 
 Received (option ``--irrigation``): ``irrigation``, the irrigation water
 consumed by C-CWatM, in m day-1 as mean over the ICON cell. It is applied
@@ -84,6 +90,10 @@ EXPORTS = {
         "soil_moisture", "hydro_wtr_rootzone_rel_box", 1.0,
         "long_name: root zone soil moisture relative to saturation\n"
         "units: 1"),
+    "air_temperature": (
+        "temperature", "tas", 1.0,
+        "standard_name: air_temperature\nunits: K\n"
+        "comment: 2 m, from which C-CWatM may derive open-water evaporation"),
 }
 
 
@@ -126,8 +136,14 @@ def fail(message):
 
 
 def as_2d(variable):
-    """A (nproma, nblks) view of a 2-D ICON variable."""
+    """A (nproma, nblks) view of a 2-D ICON variable, or of the (single)
+    level of a 3-D one such as tas."""
     array = variable.to_3d
+    if comin.COMIN_DIM_SEMANTICS_LEVEL in variable.dim_semantics:
+        if array.shape[1] != 1:
+            fail(f"{variable.descriptor[0]} has {array.shape[1]} levels, "
+                 "a single one is expected")
+        return array[:, 0, :]
     while array.ndim > 2:
         array = array[..., 0]
     return array

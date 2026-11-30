@@ -13,6 +13,15 @@ from cwatm.management_modules.model_coupling import is_coupled
 import scipy.ndimage
 from scipy.interpolate import RegularGridInterpolator
 
+def ewref_from_temperature(temperature):
+    """
+    Open water evaporation in m/day from daily mean air temperature in degree Celsius
+
+    Based on Hamon (1963) and the pyet Python package (OWE_meth = T)
+    """
+    return 13.97 * 0.0495 * np.exp(0.062 * temperature) / 1000
+
+
 class readmeteo(object):
     """
     READ METEOROLOGICAL DATA
@@ -197,8 +206,7 @@ class readmeteo(object):
             # read temperature
             self.var.Toffset = loadmap('Temp_offset')
             self.var.Tin, MaskMapBoundary = readmeteodata(self.var.OWEMaps, dateVar['currDate'], addZeros=True, mapsscale = True)
-            self.var.EWRef = 13.97 * 0.0495 * np.exp(0.062 * (self.var.Tin+self.var.Toffset) )/1000 # in m/day 
-            # based on Hamon (1963) and pyet Python package
+            self.var.EWRef = ewref_from_temperature(self.var.Tin + self.var.Toffset)
 
         if binding['OWE_meth']=='Rnet':
             # read net radiation

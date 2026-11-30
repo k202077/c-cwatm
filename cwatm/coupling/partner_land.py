@@ -15,7 +15,8 @@ of them.
 
 To the model it is a way to receive the daily forcing at a day of the model's
 own clock, already converted to C-CWatM's units and compressed to its
-catchment cells, and to send back the irrigation water consumed on that day.
+catchment cells (open-water evaporation either received, or the air temperature
+from which the model derives it), and to send back the irrigation water consumed on that day.
 
 Field names keep those of the former OASIS interface (`ccwatm_recv_*`,
 `ccwatm_send_IrrConsumpt`), so existing namcouple files remain valid.
@@ -34,6 +35,7 @@ from cwatm.coupling.partner_base import Partner, Setup
 FIELD_RUNOFF = "ccwatm_recv_runoff"
 FIELD_GW_RECHARGE = "ccwatm_recv_gwRecharge"
 FIELD_EWREF = "ccwatm_recv_EWRef"
+FIELD_TEMPERATURE = "ccwatm_recv_Temp"
 FIELD_ROOTZONE_SM = "ccwatm_recv_rootzoneSM"
 FIELD_IRRIGATION = "ccwatm_send_IrrConsumpt"
 
@@ -46,6 +48,9 @@ class LandConfig:
     with_gw_recharge: bool = True
     #: Whether the irrigation water consumption is sent back
     send_irrigation: bool = False
+    #: Whether open-water evaporation is received ("evaporation") or derived
+    #: by the model from the received air temperature ("temperature")
+    open_water: str = "evaporation"
     #: Factors from the partner's units to C-CWatM's: runoff, recharge and
     #: open-water evaporation to m per day, root-zone soil moisture to the
     #: relative saturation (0-1)
@@ -53,6 +58,8 @@ class LandConfig:
     conv_gw_recharge: float = 1.0
     conv_ewref: float = 1.0
     conv_rootzone_sm: float = 1.0
+    #: Offset from the partner's temperature to degree Celsius
+    temperature_offset: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -65,8 +72,10 @@ class LandForcing:
     runoff: np.ndarray
     #: Groundwater recharge in m day-1 (>= 0), None if not received
     gw_recharge: np.ndarray | None
-    #: Open-water (reference) evaporation in m day-1
-    ewref: np.ndarray
+    #: Open-water (reference) evaporation in m day-1, None if not received
+    ewref: np.ndarray | None
+    #: Daily mean air temperature in degree Celsius, None if not received
+    air_temperature: np.ndarray | None
     #: Root-zone soil moisture as relative saturation (>= 0)
     rootzone_sm: np.ndarray
 
@@ -86,20 +95,28 @@ class LandSurface(Partner):
         def define(name, metadata, direction=Direction.TARGET):
             return coupler.def_field(name, setup.timestep, metadata, direction)
 
+        if cfg.open_water not in ("evaporation", "temperature"):
+            raise coupler.error(f"unknown open_water '{cfg.open_water}'")
         self._received = {
             FIELD_RUNOFF: define(
                 FIELD_RUNOFF,
                 "standard_name: surface_runoff_flux\n"
                 f"units: m day-1 after scaling by {cfg.conv_runoff}"),
-            FIELD_EWREF: define(
-                FIELD_EWREF,
-                "long_name: open water evaporation (reference)\n"
-                f"units: m day-1 after scaling by {cfg.conv_ewref}"),
             FIELD_ROOTZONE_SM: define(
                 FIELD_ROOTZONE_SM,
                 "long_name: root zone soil moisture relative to saturation\n"
                 f"units: 1 after scaling by {cfg.conv_rootzone_sm}"),
         }
+        if cfg.open_water == "evaporation":
+            self._received[FIELD_EWREF] = define(
+                FIELD_EWREF,
+                "long_name: open water evaporation (reference)\n"
+                f"units: m day-1 after scaling by {cfg.conv_ewref}")
+        else:
+            self._received[FIELD_TEMPERATURE] = define(
+                FIELD_TEMPERATURE,
+                "standard_name: air_temperature\n"
+                f"units: degC after adding {cfg.temperature_offset}")
         if cfg.with_gw_recharge:
             self._received[FIELD_GW_RECHARGE] = define(
                 FIELD_GW_RECHARGE,
@@ -163,11 +180,17 @@ class LandSurface(Partner):
         if cfg.with_gw_recharge:
             gw_recharge = np.maximum(
                 0., model(FIELD_GW_RECHARGE, cfg.conv_gw_recharge))
+        ewref = temperature = None
+        if cfg.open_water == "evaporation":
+            ewref = model(FIELD_EWREF, cfg.conv_ewref)
+        else:
+            temperature = model(FIELD_TEMPERATURE, 1.0) + cfg.temperature_offset
         return LandForcing(
             received=received,
             runoff=np.maximum(0., model(FIELD_RUNOFF, cfg.conv_runoff)),
             gw_recharge=gw_recharge,
-            ewref=model(FIELD_EWREF, cfg.conv_ewref),
+            ewref=ewref,
+            air_temperature=temperature,
             rootzone_sm=np.maximum(
                 0., model(FIELD_ROOTZONE_SM, cfg.conv_rootzone_sm)))
 
