@@ -9,7 +9,7 @@
 # -------------------------------------------------------------------------
 
 from cwatm.management_modules.data_handling import *
-from cwatm.management_modules.model_coupling import is_coupled
+from cwatm.management_modules.model_coupling import land_is_coupled
 import scipy.ndimage
 from scipy.interpolate import RegularGridInterpolator
 
@@ -73,7 +73,7 @@ class readmeteo(object):
         cutmap[0], cutmap[1], cutmap[2], cutmap[3] = mapattrNetCDF(nameldd)
         for i in range(4): cutmapFine[i] = cutmap[i]
 
-        if is_coupled():
+        if land_is_coupled():
             # the forcing is received on the model grid by the coupling layer
             # (cwatm.coupling); no forcing files are read
             if not returnBool('use_GWrecharge'):
@@ -175,7 +175,7 @@ class readmeteo(object):
             return
 
 
-        if is_coupled():
+        if land_is_coupled():
             # the forcing of the day is received in cwatm_dynamic via the
             # coupling layer (model_coupling.receive_forcing)
             return

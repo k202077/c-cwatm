@@ -9,13 +9,19 @@
 
 The settings file selects the coupling in section [COUPLING]:
 
-* ``coupl_flag``: ``no_coupl`` (forcing read from files), ``yac_coupl`` or
-  ``oasis_coupl``
+* ``coupl_flag``: the coupling library, ``no_coupl`` (no coupling at all),
+  ``yac_coupl`` or ``oasis_coupl``
 * ``coupling_config``: the run-time coupling configuration (YAC: YAML file;
   OASIS: ``namcouple`` in the working directory, key optional)
-* ``coupl_irri``: ``no_irri`` (default), ``send_irri`` (send
-  ``act_totalIrrConsumption``, grid-cell mean) or ``send_irri_frac`` (send the
-  consumption per irrigated area, ``act_irrConsumption[2] + [3]``)
+
+and, per partner, whether the run is coupled to it (only with a library; at
+least one partner then):
+
+* ``coupl_land``: the forcing is received from a land surface model instead
+  of read from files; ``True`` (default with a library) or ``False``
+* ``coupl_irri`` (land partner only): ``no_irri`` (default), ``send_irri``
+  (send ``act_totalIrrConsumption``, grid-cell mean) or ``send_irri_frac``
+  (send the consumption per irrigated area, ``act_irrConsumption[2] + [3]``)
 
 Unit conversion of the received forcing uses the factors of section [METEO]
 (``runoff_conversion``, ``groundwater_conversion``, ``evaporation_conversion``,
@@ -60,9 +66,28 @@ def coupler_name() -> str | None:
     return _COUPLER_OF_FLAG[flag]
 
 
-def is_coupled() -> bool:
-    """Whether the forcing is received through a coupling library."""
-    return coupler_name() is not None
+def _partner_flag(key: str) -> bool:
+    """Whether the run is coupled to the partner switched by `key`.
+
+    Default: coupled if a coupling library is selected.
+    """
+    library = coupler_name()
+    value = _setting(key)
+    if value is None or value == "":
+        return library is not None
+    if value.lower() not in ("true", "false"):
+        raise CWATMError(f"Error: {key} = {value} must be True or False")
+    coupled = value.lower() == "true"
+    if coupled and library is None:
+        raise CWATMError(f"Error: {key} = True needs a coupling library "
+                         "(coupl_flag = yac_coupl or oasis_coupl)")
+    return coupled
+
+
+def land_is_coupled() -> bool:
+    """Whether the forcing is received from a coupled land surface model
+    (instead of read from files)."""
+    return _partner_flag("coupl_land")
 
 
 def irrigation_mode() -> str:
@@ -108,13 +133,21 @@ def create_coupling():
     coupled partner waits for it.
     """
     name = coupler_name()
+    land = land_is_coupled()
     if name is None:
         return None
+    if irrigation_mode() != "no_irri":
+        if not land:
+            raise CWATMError("Error: coupl_irri needs the land surface "
+                             "coupling (coupl_land = True)")
+        if not checkOption("includeIrrigation"):
+            raise CWATMError("Error: coupl_irri needs includeIrrigation = True")
     from cwatm.coupling import Coupling, CouplingConfig
-    if irrigation_mode() != "no_irri" and not checkOption("includeIrrigation"):
-        raise CWATMError("Error: coupl_irri needs includeIrrigation = True")
-    return Coupling(name, COMP_NAME, _setting("coupling_config"),
-                    CouplingConfig(land=_land_config()))
+    config = CouplingConfig(land=_land_config() if land else None)
+    if not config.present():
+        raise CWATMError(f"Error: coupl_flag = {_setting('coupl_flag')} but "
+                         "no partner is coupled (coupl_land = False)")
+    return Coupling(name, COMP_NAME, _setting("coupling_config"), config)
 
 
 def run_period() -> tuple[datetime.datetime, datetime.datetime]:
@@ -139,11 +172,15 @@ def setup_coupling(coupling):
 
 
 def receive_forcing(model) -> None:
-    """Receive the forcing of the current day into the model variables."""
+    """Receive the forcing of the current day into the model variables, if
+    the land surface is coupled."""
+    land = model.coupling_partners.land
+    if land is None:
+        return
     var = model.var
     # exchanges are labelled with the end of the model day (see LandSurface)
     end_of_day = dateVar["currDate"] + datetime.timedelta(days=1)
-    forcing = model.coupling_partners.land.receive(end_of_day)
+    forcing = land.receive(end_of_day)
     var.runoff = forcing.runoff
     if forcing.ewref is not None:
         var.EWRef = forcing.ewref
@@ -168,7 +205,7 @@ def send_irrigation(model) -> None:
     After the water demand module has run.
     """
     land = model.coupling_partners.land
-    if not land.sends_irrigation:
+    if land is None or not land.sends_irrigation:
         return
     var = model.var
     if irrigation_mode() == "send_irri":

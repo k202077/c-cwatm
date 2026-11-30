@@ -37,15 +37,21 @@ _logger = logging.getLogger("cwatm.coupling")
 
 @dataclass(frozen=True)
 class CouplingConfig:
-    """The partners of this run and how C-CWatM is coupled to them."""
+    """The partners of this run and how C-CWatM is coupled to them.
 
-    land: LandConfig
+    A partner the run does not have is `None`; at least one must be given.
+    """
+
+    land: LandConfig | None = None
+
+    def present(self) -> list[str]:
+        return [name for name, cfg in vars(self).items() if cfg is not None]
 
 
 class Partners(NamedTuple):
-    """The partners of this run."""
+    """The partners of this run, `None` for those the run does not have."""
 
-    land: LandSurface
+    land: LandSurface | None
 
     def present(self) -> list[Partner]:
         return [partner for partner in self if partner is not None]
@@ -64,15 +70,20 @@ class Coupling:
         if not logging.getLogger().handlers:
             logging.basicConfig(format=" [coupling] %(message)s",
                                 level=logging.INFO, stream=sys.stdout)
+        if not config.present():
+            raise ValueError(f"[{comp_name}] a coupling without partners")
         cpl = coupler.create(coupler_name, comp_name, config_filename)
         self._coupler = cpl
         # Not yet inside a `with` block: `__exit__` would not abort.
         try:
-            self._partners = Partners(land=LandSurface(cpl, config.land))
+            self._partners = Partners(
+                land=(None if config.land is None
+                      else LandSurface(cpl, config.land)))
             cpl.def_comp()
         except BaseException as error:
             self.abort(error)
-        cpl.log(f"coupling initialised ({coupler_name})")
+        cpl.log(f"coupling initialised ({coupler_name}), partners: "
+                + ", ".join(config.present()))
 
     @property
     def rank(self) -> int:
